@@ -14,10 +14,10 @@ import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
-st.set_page_config(page_title="BTT Měsíční Výkaz", layout="wide")
+st.set_page_config(page_title="BTT Měsíční Výkaz (Kontingenční tabulky s rozbalením)", layout="wide")
 
 # ==========================================
-# VOLITELNÁ OCHRANA HESLEM (přes Streamlit Secrets)
+# VOLITELNÁ OCHRANA HESLEM (Streamlit Secrets)
 # ==========================================
 def nacti_secret(klic, vychozi=None):
     try:
@@ -26,7 +26,6 @@ def nacti_secret(klic, vychozi=None):
         return vychozi
 
 def zkontroluj_heslo():
-    """Pokud je v Secrets nastaveno 'app_password', vyžádá přihlášení."""
     app_pwd = nacti_secret("app_password")
     if not app_pwd:
         return True
@@ -61,10 +60,8 @@ MESICE_TEXT_NA_CISLO = {
     "rijen": 10, "rij": 10, "listopad": 11, "lis": 11, "prosinec": 12, "pro": 12
 }
 
-# Pevný seznam KONSOLIDÁTORŮ (Kód organizace -> Název)
-# Vždy se kontrolují všechny firmy; v přehledu se zobrazí jen ty přítomné na listu.
+# Pevný seznam KONSOLIDÁTORŮ (9 firem s kódy napevno + původní konsolidátoři)
 KONSOLIDATORI_KODY = {
-    # Nově doplněné firmy napevno:
     "308504": "Huihai travel, s.r.o.",
     "308645": "APPIA TRAVEL s.r.o.",
     "305505": "CK HAD",
@@ -74,28 +71,32 @@ KONSOLIDATORI_KODY = {
     "304146": 'Smartwings Hungary Kft. "TVL"',
     "304197": "Smartwings, a.s. - VIP SERVICE",
     "308093": "Smartwings, a.s.",
-    # Původní konsolidátoři (v případě potřeby snadno upravíte/doplníte zde):
-    "304108": "Čedok a.s.",
-    "306118": "Agentura SMART, s.r.o.",
-    "307642": "Exclusive Tours s.r.o.",
-    "305506": "CK PP TOURIST - A TEMPO s.r.o.",
 }
+
+KONSOLIDATORI_NAZVY_NAVIC = [
+    "Agentura SMART, s.r.o.",
+    "Agentura SMART s.r.o.",
+    "Čedok a.s.",
+    "Senator Meetings & Incentives s.r.o.",
+    "Silicon Factory s.r.o.",
+    "White Grant s.r.o.",
+]
 
 # Pevný seznam OBCHOĎÁKŮ (systémové kódy + klíčová příjmení bez diakritiky)
 OBCHODACI_KODY = {"Z76612", "Z56261", "Z69805", "Z12231"}
 OBCHODACI_JMENA_KLICOVA = [
     "jandosov",   # Jandošová Petra
-    "trebick",    # Třebický Tomáš
-    "nekol",      # Nekola Tomáš
     "matejkov",   # Matějková Ivona
+    "nekol",      # Nekola Tomáš
+    "trebick",    # Třebický Tomáš
 ]
 
-# Překlad systémových kódů referentů na celá jména pro tabulku REFERENTI
+# Překlad systémových kódů referentů na celá jména (pro případy, kdy ve zdroji jsou jen kódy)
 KODY_REFERENTI_JMENA = {
     "HM": "Martínková Hana",
     "IO": "Okrouhlíková Iva",
     "Z02424": "Tlamichová Rita",
-    "Z02425": "Haller Daniel",
+    "Z02425": "Haller Dan",
     "Z12235": "Pešatová Helena",
     "Z12228": "Gazdová Pavlína",
     "Z56340": "Vidermanova Sabina",
@@ -107,8 +108,31 @@ KODY_REFERENTI_JMENA = {
     "Z72348": "Flenerová Helena",
     "Z12230": "Zuzánková Nikola",
     "Z12239": "Chumpitaz Pavlína",
-    "ZC0003": "Novohradská Lucie",
+    "ZC0003": "Hrubá Ludmila",
 }
+
+# Definice přesných sad sloupců podle vzoru List1
+SLOUPCE_T1 = [
+    "Popisky řádků", "Součet z Poč.dokl.", "Součet z Celkem",
+    "Součet z Provize", "Průměr z Provize2"
+]
+SLOUPCE_7 = [
+    "Popisky řádků", "Součet z Poč.dokl.", "Součet z Celkem",
+    "Součet z Service fee", "Průměr z Service fee2",
+    "Součet z Provize", "Průměr z Provize2"
+]
+SLOUPCE_KONS = [
+    "Popisky řádků", "Součet z Poč.dokl.", "Součet z Celkem",
+    "Součet z Service fee", "Součet z Provize"
+]
+SLOUPCE_OBCH = [
+    "Popisky řádků", "Součet z Poč.dokl.", "Součet z Celkem",
+    "Součet z Provize"
+]
+SLOUPCE_HD = [
+    "Popisky řádků", "Součet z Poč.dokl.", "Součet z Celkem",
+    "Součet z Service fee"
+]
 
 # ==========================================
 # 2. POMOCNÉ FUNKCE PRO DETEKCI A ČIŠTĚNÍ
@@ -121,7 +145,16 @@ def normalizuj_text(val):
     s = re.sub(r"\s+", " ", s)
     return s
 
-KONSOLIDATORI_NAZVY_NORM = {normalizuj_text(v) for v in KONSOLIDATORI_KODY.values()}
+def normalizuj_nazev_pro_shodu(val):
+    s = normalizuj_text(val)
+    s = re.sub(r'[,"\'\.]', "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+KONSOLIDATORI_NAZVY_NORM = {
+    normalizuj_nazev_pro_shodu(v)
+    for v in list(KONSOLIDATORI_KODY.values()) + KONSOLIDATORI_NAZVY_NAVIC
+}
 
 def normalizuj_kod_org(val):
     if pd.isna(val):
@@ -141,8 +174,7 @@ def je_obchodak_hodnota(val):
     return any(k in norm for k in OBCHODACI_JMENA_KLICOVA)
 
 def detekuj_obdobi(df, filename=""):
-    """Automaticky určí měsíc a rok ze zdrojových dat (nebo z názvu souboru)."""
-    # 1. Priorita: datumový sloupec v datech (nejčastější rok a měsíc)
+    """Automaticky určí měsíc a rok z dat v souboru (nebo záložně z názvu souboru)."""
     for col in ["Datum vytvoř.", "Datum vytvoření", "Datum"]:
         if col in df.columns:
             dt = pd.to_datetime(df[col], dayfirst=True, errors="coerce").dropna()
@@ -152,7 +184,6 @@ def detekuj_obdobi(df, filename=""):
                     period = ym.iloc[0]
                     return f"{MESICE_CZ[period.month]} {period.year}", period.month, period.year
 
-    # 2. Záložní detekce z názvu souboru (např. zdrojova_data_rijen_2026.xlsx)
     fname_norm = normalizuj_text(filename)
     rok_match = re.search(r"(20\d{2})", fname_norm)
     rok = int(rok_match.group(1)) if rok_match else datetime.date.today().year
@@ -164,7 +195,6 @@ def detekuj_obdobi(df, filename=""):
         m = int(m_match.group(1))
         return f"{MESICE_CZ[m]} {rok}", m, rok
 
-    # 3. Fallback: předchozí kalendářní měsíc
     d = datetime.date.today().replace(day=1) - datetime.timedelta(days=1)
     return f"{MESICE_CZ[d.month]} {d.year}", d.month, d.year
 
@@ -190,40 +220,44 @@ def priprav_data(df_raw, filename=""):
             df["Název org."] = "Neznámá organizace"
 
     if "Kód org." not in df.columns:
-        for alt in ["Kód org", "Číslo org.", "ICO"]:
+        for alt in ["Kód org", "Číslo org."]:
             if alt in df.columns:
                 df["Kód org."] = df[alt]
                 break
 
-    # Numerické sloupce
-    for col in ["Poč.dokl.", "Celkem", "Náklady", "Provize"]:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+    # Numerické sloupce – Service fee necháváme s NaN (kvůli přesnému Průměru z Service fee2)
+    df["Poč.dokl."] = pd.to_numeric(df["Poč.dokl."], errors="coerce").fillna(0.0) if "Poč.dokl." in df.columns else 1.0
+    df["Celkem"] = pd.to_numeric(df["Celkem"], errors="coerce").fillna(0.0) if "Celkem" in df.columns else 0.0
+    df["Náklady"] = pd.to_numeric(df["Náklady"], errors="coerce").fillna(0.0) if "Náklady" in df.columns else 0.0
 
-    if "Poč.dokl." not in df.columns:
-        df["Poč.dokl."] = 1.0
-    if "Celkem" not in df.columns:
-        df["Celkem"] = 0.0
-    if "Náklady" not in df.columns:
-        df["Náklady"] = 0.0
-    if "Provize" not in df.columns:
+    if "Service fee" in df.columns:
+        df["Service fee"] = pd.to_numeric(df["Service fee"], errors="coerce")
+    else:
+        df["Service fee"] = np.nan
+
+    if "Provize" in df.columns:
+        df["Provize"] = pd.to_numeric(df["Provize"], errors="coerce").fillna(0.0)
+    else:
         df["Provize"] = df["Celkem"] - df["Náklady"]
 
+    # Normalizace klíčů organizace
     df["_kod_org"] = df["Kód org."].apply(normalizuj_kod_org) if "Kód org." in df.columns else ""
-    df["_nazev_org_norm"] = df["Název org."].apply(normalizuj_text)
+    df["_nazev_org_shoda"] = df["Název org."].apply(normalizuj_nazev_pro_shodu)
 
-    # A) KONSOLIDÁTOŘI (kód organizace NEBO normalizovaný název)
+    # A) KONSOLIDÁTOŘI (kontrola přes Kód org. i přes normalizovaný Název org.)
     mask_kons_kod = df["_kod_org"].isin(set(KONSOLIDATORI_KODY.keys()))
-    mask_kons_nazev = df["_nazev_org_norm"].isin(KONSOLIDATORI_NAZVY_NORM)
+    mask_kons_nazev = df["_nazev_org_shoda"].isin(KONSOLIDATORI_NAZVY_NORM)
     df["_je_konsolidator"] = mask_kons_kod | mask_kons_nazev
 
-    # B) OBCHOĎÁCI a firmy přiřazené obchoďákům
+    # B) REFERENTI a OBCHOĎÁCI
+    # Pokud má sloupec 'Jméno referenta' více než 1 unikátní hodnotu, obsahuje skutečná jména referentů
     sloupec_obchodak = next(
         (c for c in ["BD", "Obchodník", "Obchoďák", "Obchodnik", "Obchodak"] if c in df.columns),
         None
     )
-
-    if "Referent" in df.columns:
+    if "Jméno referenta" in df.columns and df["Jméno referenta"].dropna().nunique() > 1:
+        sloupec_ref = "Jméno referenta"
+    elif "Referent" in df.columns:
         sloupec_ref = "Referent"
     elif "Jméno referenta" in df.columns:
         sloupec_ref = "Jméno referenta"
@@ -241,27 +275,27 @@ def priprav_data(df_raw, filename=""):
         .map(lambda x: KODY_REFERENTI_JMENA.get(x, x))
     )
 
-    mask_obch_radek = df[sloupec_ref].apply(je_obchodak_hodnota)
+    mask_obch_radek = df["_referent_zobraz"].apply(je_obchodak_hodnota) | df[sloupec_ref].apply(je_obchodak_hodnota)
 
     if sloupec_obchodak:
         mask_obch_bd = df[sloupec_obchodak].apply(je_obchodak_hodnota)
         mask_obch_radek = mask_obch_radek | mask_obch_bd
         firmy_obch_kody = set(df.loc[mask_obch_bd & (df["_kod_org"] != ""), "_kod_org"])
-        firmy_obch_nazvy = set(df.loc[mask_obch_bd & (df["_nazev_org_norm"] != ""), "_nazev_org_norm"])
+        firmy_obch_nazvy = set(df.loc[mask_obch_bd & (df["_nazev_org_shoda"] != ""), "_nazev_org_shoda"])
     else:
-        # Záložní logika, pokud zdroj neobsahuje dedikovaný sloupec BD/Obchodník
-        org_stats = df.groupby("_nazev_org_norm").agg(
-            celkem_radku=("_nazev_org_norm", "count"),
-            obch_radku=(sloupec_ref, lambda s: s.apply(je_obchodak_hodnota).sum())
+        # Pokud není dedikovaný sloupec BD, určíme firmy přiřazené obchoďákům dle jejich zakázek
+        org_stats = df.groupby("_nazev_org_shoda").agg(
+            celkem_radku=("_nazev_org_shoda", "count"),
+            obch_radku=("_referent_zobraz", lambda s: s.apply(je_obchodak_hodnota).sum())
         )
         firmy_obch_nazvy = set(org_stats[org_stats["obch_radku"] / org_stats["celkem_radku"] >= 0.5].index)
-        firmy_obch_kody = set(df.loc[df["_nazev_org_norm"].isin(firmy_obch_nazvy) & (df["_kod_org"] != ""), "_kod_org"])
+        firmy_obch_kody = set(df.loc[df["_nazev_org_shoda"].isin(firmy_obch_nazvy) & (df["_kod_org"] != ""), "_kod_org"])
 
     df["_je_obchodak"] = mask_obch_radek
     df["_je_firma_obchodaka"] = (
         df["_je_obchodak"]
         | df["_kod_org"].isin(firmy_obch_kody)
-        | df["_nazev_org_norm"].isin(firmy_obch_nazvy)
+        | df["_nazev_org_shoda"].isin(firmy_obch_nazvy)
     )
 
     return df, obdobi_nazev, mesic, rok
@@ -269,184 +303,211 @@ def priprav_data(df_raw, filename=""):
 # ==========================================
 # 3. TVORBA KONTINGENČNÍCH TABULEK
 # ==========================================
-SLOUPCE_VYSTUP = [
-    "Popisky řádků",
-    "Součet z Poč.dokl.",
-    "Součet z Celkem",
-    "Součet z Provize",
-    "Průměr z Provize2"
-]
+def agreguj_metriky(sub_df, cols):
+    vysledek = {}
+    if "Součet z Poč.dokl." in cols:
+        vysledek["Součet z Poč.dokl."] = sub_df["Poč.dokl."].sum()
+    if "Součet z Celkem" in cols:
+        vysledek["Součet z Celkem"] = sub_df["Celkem"].sum()
+    if "Součet z Service fee" in cols:
+        vysledek["Součet z Service fee"] = sub_df["Service fee"].sum(min_count=1)
+    if "Průměr z Service fee2" in cols:
+        vysledek["Průměr z Service fee2"] = sub_df["Service fee"].mean()
+    if "Součet z Provize" in cols:
+        vysledek["Součet z Provize"] = sub_df["Provize"].sum()
+    if "Průměr z Provize2" in cols:
+        vysledek["Průměr z Provize2"] = sub_df["Provize"].mean()
+    return vysledek
 
-def vytvor_jednoduchou_kontingenci(df_sub, group_col):
+def vytvor_jednoduchou(df_sub, group_col, cols):
     if df_sub.empty:
-        return pd.DataFrame(columns=SLOUPCE_VYSTUP)
-    grp = df_sub.groupby(group_col, as_index=False).agg({
-        "Poč.dokl.": "sum",
-        "Celkem": "sum",
-        "Provize": "sum"
-    }).sort_values(by=group_col)
-    grp["Průměr z Provize2"] = np.where(grp["Poč.dokl."] != 0, grp["Provize"] / grp["Poč.dokl."], np.nan)
-    grp = grp.rename(columns={
-        group_col: "Popisky řádků",
-        "Poč.dokl.": "Součet z Poč.dokl.",
-        "Celkem": "Součet z Celkem",
-        "Provize": "Součet z Provize"
-    })
+        return pd.DataFrame(columns=cols)
+    rows = []
+    skupiny = sorted(df_sub[group_col].dropna().unique(), key=lambda x: normalizuj_text(x))
+    for g in skupiny:
+        sub_g = df_sub[df_sub[group_col] == g]
+        row = {"Popisky řádků": g}
+        row.update(agreguj_metriky(sub_g, cols))
+        rows.append(row)
+    tot = {"Popisky řádků": "Celkový součet"}
+    tot.update(agreguj_metriky(df_sub, cols))
+    rows.append(tot)
+    return pd.DataFrame(rows, columns=cols)
 
-    tot_dokl = grp["Součet z Poč.dokl."].sum()
-    tot_celkem = grp["Součet z Celkem"].sum()
-    tot_provize = grp["Součet z Provize"].sum()
-    tot_prumer = (tot_provize / tot_dokl) if tot_dokl != 0 else np.nan
-    total_row = pd.DataFrame([{
-        "Popisky řádků": "Celkový součet",
-        "Součet z Poč.dokl.": tot_dokl,
-        "Součet z Celkem": tot_celkem,
-        "Součet z Provize": tot_provize,
-        "Průměr z Provize2": tot_prumer
-    }])
-    return pd.concat([grp, total_row], ignore_index=True)
-
-def vytvor_hierarchickou_kontingenci(df_sub, parent_col, child_col="Služba"):
-    """Vrací (DataFrame, levels) pro rozbalovací excelovské osnovy (+ / -)."""
+def vytvor_hierarchickou(df_sub, parent_col, child_col, cols):
+    """Vrací (DataFrame, levels), kde 0 = nadřazený řádek / celkem, 1 = podřízený rozbalovací řádek."""
     if df_sub.empty:
-        return pd.DataFrame(columns=SLOUPCE_VYSTUP), []
-
+        return pd.DataFrame(columns=cols), []
     rows = []
     levels = []
-    parents = sorted(df_sub[parent_col].dropna().unique())
-
-    for p in parents:
+    rodice = sorted(df_sub[parent_col].dropna().unique(), key=lambda x: normalizuj_text(x))
+    for p in rodice:
         sub_p = df_sub[df_sub[parent_col] == p]
-        p_dokl = sub_p["Poč.dokl."].sum()
-        p_celkem = sub_p["Celkem"].sum()
-        p_prov = sub_p["Provize"].sum()
-        p_prum = (p_prov / p_dokl) if p_dokl != 0 else np.nan
-
-        rows.append({
-            "Popisky řádků": p,
-            "Součet z Poč.dokl.": p_dokl,
-            "Součet z Celkem": p_celkem,
-            "Součet z Provize": p_prov,
-            "Průměr z Provize2": p_prum
-        })
+        row_p = {"Popisky řádků": p}
+        row_p.update(agreguj_metriky(sub_p, cols))
+        rows.append(row_p)
         levels.append(0)
 
-        sub_c = sub_p.groupby(child_col, as_index=False).agg({
-            "Poč.dokl.": "sum",
-            "Celkem": "sum",
-            "Provize": "sum"
-        }).sort_values(by=child_col)
-
-        for _, r in sub_c.iterrows():
-            c_prum = (r["Provize"] / r["Poč.dokl."]) if r["Poč.dokl."] != 0 else np.nan
-            rows.append({
-                "Popisky řádků": f"    {r[child_col]}",
-                "Součet z Poč.dokl.": r["Poč.dokl."],
-                "Součet z Celkem": r["Celkem"],
-                "Součet z Provize": r["Provize"],
-                "Průměr z Provize2": c_prum
-            })
+        potomci = sorted(sub_p[child_col].dropna().unique(), key=lambda x: normalizuj_text(x))
+        for c in potomci:
+            sub_c = sub_p[sub_p[child_col] == c]
+            row_c = {"Popisky řádků": f"    {c}"}
+            row_c.update(agreguj_metriky(sub_c, cols))
+            rows.append(row_c)
             levels.append(1)
 
-    tot_dokl = df_sub["Poč.dokl."].sum()
-    tot_celkem = df_sub["Celkem"].sum()
-    tot_provize = df_sub["Provize"].sum()
-    tot_prumer = (tot_provize / tot_dokl) if tot_dokl != 0 else np.nan
-    rows.append({
-        "Popisky řádků": "Celkový součet",
-        "Součet z Poč.dokl.": tot_dokl,
-        "Součet z Celkem": tot_celkem,
-        "Součet z Provize": tot_provize,
-        "Průměr z Provize2": tot_prumer
-    })
+    tot = {"Popisky řádků": "Celkový součet"}
+    tot.update(agreguj_metriky(df_sub, cols))
+    rows.append(tot)
     levels.append(0)
-
-    return pd.DataFrame(rows), levels
+    return pd.DataFrame(rows, columns=cols), levels
 
 # ==========================================
-# 4. GENERÁTOR EXCELU S ROZBALENÍM (+ / -)
+# 4. ZOBRAZENÍ TABULEK VE STREAMLITU (STYLING)
 # ==========================================
-def zapis_list_excel(wb, sheet_name, df_table, levels=None):
-    safe_name = re.sub(r"[\\/*?:\[\]]", "", sheet_name)[:31]
-    ws = wb.create_sheet(title=safe_name)
+def zobraz_tabulku_streamlit(df_tab, levels=None):
+    if df_tab.empty:
+        st.info("Žádná data pro tuto sekci.")
+        return
+
+    fmt = {}
+    for col in df_tab.columns:
+        if col == "Součet z Poč.dokl.":
+            fmt[col] = "{:,.0f}"
+        elif col != "Popisky řádků":
+            fmt[col] = "{:,.2f}"
+
+    def styl_radku(row):
+        idx = row.name
+        is_total = str(row["Popisky řádků"]) == "Celkový součet"
+        is_parent = (levels is not None) and (levels[idx] == 0) and (not is_total)
+        if is_total:
+            return ["font-weight: bold; background-color: #D9E1F2; color: #000000;"] * len(row)
+        if is_parent:
+            return ["font-weight: bold; background-color: #F2F5FA; color: #000000;"] * len(row)
+        return [""] * len(row)
+
+    styled = df_tab.style.apply(styl_radku, axis=1).format(fmt, na_rep="")
+    st.dataframe(styled, hide_index=True, use_container_width=True)
+
+# ==========================================
+# 5. GENERÁTOR EXCELU – JEDEN LIST 'List1' S ROZBALENÍM (+ / -)
+# ==========================================
+def generuj_excel_list1(sekce_seznam):
+    """Vytvoří jeden list 'List1' se všemi tabulkami pod sebou jako ve vzorovém Excelu."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "List1"
     # Tlačítko "+" přímo u nadřazeného řádku (nahoře)
     ws.sheet_properties.outlinePr.summaryBelow = False
 
-    header_fill = PatternFill("solid", fgColor="1F4E78")
-    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    parent_fill = PatternFill("solid", fgColor="D9E1F2")
+    title_font = Font(name="Calibri", size=12, bold=True, color="000000")
+    header_fill = PatternFill("solid", fgColor="D9E1F2")
+    header_font = Font(name="Calibri", size=11, bold=True, color="000000")
     parent_font = Font(name="Calibri", size=11, bold=True, color="000000")
-    total_fill = PatternFill("solid", fgColor="BDD7EE")
+    child_font = Font(name="Calibri", size=10, bold=False, color="333333")
+    total_fill = PatternFill("solid", fgColor="D9E1F2")
     total_font = Font(name="Calibri", size=11, bold=True, color="000000")
-    child_font = Font(name="Calibri", size=10, color="333333")
-    thin_side = Side(border_style="thin", color="BFBFBF")
-    border_all = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
 
-    for col_idx, col_name in enumerate(SLOUPCE_VYSTUP, start=1):
-        cell = ws.cell(row=1, column=col_idx, value=col_name)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center" if col_idx > 1 else "left", vertical="center")
-        cell.border = border_all
-    ws.row_dimensions[1].height = 24
+    thin = Side(border_style="thin", color="8EA9DB")
+    double = Side(border_style="double", color="8EA9DB")
+    header_border = Border(top=thin, bottom=thin)
+    total_border = Border(top=thin, bottom=double)
 
-    for idx, (_, row) in enumerate(df_table.iterrows()):
-        excel_row = idx + 2
-        level = levels[idx] if levels else 0
-        is_total = str(row["Popisky řádků"]) == "Celkový součet"
-        is_parent = (levels is not None) and (level == 0) and (not is_total)
+    cur_row = 1
 
-        for col_idx, col_name in enumerate(SLOUPCE_VYSTUP, start=1):
-            val = row[col_name]
-            if pd.isna(val):
-                val = None
-            cell = ws.cell(row=excel_row, column=col_idx, value=val)
-            cell.border = border_all
+    for nadpis, vpravo_text, df_tab, levels in sekce_seznam:
+        if df_tab.empty:
+            continue
 
-            if col_idx == 1:
-                cell.alignment = Alignment(horizontal="left")
-            elif col_idx == 2:
-                cell.number_format = "#,##0"
-                cell.alignment = Alignment(horizontal="right")
-            else:
-                cell.number_format = "#,##0.00"
-                cell.alignment = Alignment(horizontal="right")
+        cols = list(df_tab.columns)
+        n_cols = len(cols)
 
-            if is_total:
-                cell.fill = total_fill
-                cell.font = total_font
-            elif is_parent:
-                cell.fill = parent_fill
-                cell.font = parent_font
-            elif level == 1:
-                cell.font = child_font
+        # Nadpis sekce
+        c_title = ws.cell(row=cur_row, column=1, value=nadpis)
+        c_title.font = title_font
+        if vpravo_text:
+            c_right = ws.cell(row=cur_row, column=n_cols, value=vpravo_text)
+            c_right.font = title_font
+            c_right.alignment = Alignment(horizontal="right")
 
-        # Rozbalovací osnova (výchozí stav: sbaleno)
-        if level == 1:
-            ws.row_dimensions[excel_row].outlineLevel = 1
-            ws.row_dimensions[excel_row].hidden = True
+        cur_row += 2  # 1 prázdný řádek mezi nadpisem a hlavičkou tabulky
 
-    ws.freeze_panes = "A2"
+        # Hlavička tabulky
+        for col_idx, col_name in enumerate(cols, start=1):
+            cell = ws.cell(row=cur_row, column=col_idx, value=col_name)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.border = header_border
+            cell.alignment = Alignment(horizontal="left" if col_idx == 1 else "right", vertical="center")
+        ws.row_dimensions[cur_row].height = 20
+        cur_row += 1
 
-    for col_idx in range(1, len(SLOUPCE_VYSTUP) + 1):
+        # Řádky tabulky
+        for idx, (_, row) in enumerate(df_tab.iterrows()):
+            level = levels[idx] if levels else 0
+            is_total = str(row["Popisky řádků"]) == "Celkový součet"
+            is_parent = (levels is not None) and (level == 0) and (not is_total)
+
+            for col_idx, col_name in enumerate(cols, start=1):
+                val = row[col_name]
+                if pd.isna(val):
+                    val = None
+                elif col_idx == 1 and level == 1:
+                    val = str(val).strip()
+
+                cell = ws.cell(row=cur_row, column=col_idx, value=val)
+
+                if col_idx == 1:
+                    cell.alignment = Alignment(horizontal="left", indent=2 if level == 1 else 0)
+                elif col_name == "Součet z Poč.dokl.":
+                    cell.number_format = "#,##0"
+                    cell.alignment = Alignment(horizontal="right")
+                else:
+                    cell.number_format = "#,##0.00"
+                    cell.alignment = Alignment(horizontal="right")
+
+                if is_total:
+                    cell.fill = total_fill
+                    cell.font = total_font
+                    cell.border = total_border
+                elif is_parent:
+                    cell.font = parent_font
+                elif level == 1:
+                    cell.font = child_font
+                else:
+                    cell.font = Font(name="Calibri", size=11, color="000000")
+
+            # Rozbalovací osnova (+ / -) – podřízené řádky jsou výchozím stavem sbalené
+            if level == 1:
+                ws.row_dimensions[cur_row].outlineLevel = 1
+                ws.row_dimensions[cur_row].hidden = True
+
+            cur_row += 1
+
+        cur_row += 2  # 2 prázdné řádky mezi sekcemi
+
+    # Automatická šířka sloupců A–G
+    for col_idx in range(1, 8):
         col_letter = get_column_letter(col_idx)
-        max_len = max(
-            len(str(ws.cell(row=r, column=col_idx).value or ""))
-            for r in range(1, ws.max_row + 1)
-        )
-        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 16), 52)
+        max_len = 0
+        for r in range(1, ws.max_row + 1):
+            v = ws.cell(row=r, column=col_idx).value
+            if v is not None:
+                if isinstance(v, (int, float)):
+                    txt_len = len(f"{v:,.2f}")
+                else:
+                    txt_len = len(str(v))
+                if txt_len > max_len:
+                    max_len = txt_len
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 18), 48)
 
-def generuj_excel_vykaz(tabulky_seznam):
-    wb = openpyxl.Workbook()
-    wb.remove(wb.active)
-    for nazev_listu, df_tab, levels in tabulky_seznam:
-        zapis_list_excel(wb, nazev_listu, df_tab, levels)
     output = io.BytesIO()
     wb.save(output)
     return output.getvalue()
 
 # ==========================================
-# 5. HLAVNÍ WEBOVÉ ROZHRANÍ
+# 6. HLAVNÍ WEBOVÉ ROZHRANÍ
 # ==========================================
 st.title("📊 BTT Měsíční Výkaz (Kontingenční tabulky s rozbalením)")
 
@@ -458,83 +519,98 @@ if uploaded_file is not None:
         df, detekovane_obdobi, mesic, rok = priprav_data(df_raw, uploaded_file.name)
         st.success(f"Data byla úspěšně zpracována ({len(df)} platných řádků). Detekované období: **{detekovane_obdobi}**")
 
-        obdobi_nazev = st.text_input("Název období (automaticky načteno ze souboru):", value=detekovane_obdobi)
+        c_opt1, c_opt2 = st.columns([2, 2])
+        with c_opt1:
+            obdobi_nazev = st.text_input("Období (automaticky načteno ze souboru):", value=detekovane_obdobi)
+        with c_opt2:
+            st.write("")
+            st.write("")
+            zobrazit_obchodaky = st.checkbox(
+                "Zahrnout samostatnou sekci OBCHOĎÁCI (jako ve vzorovém Excelu)",
+                value=True
+            )
 
         # ------------------------------------------
-        # VÝPOČET VŠECH 6 KONTINGENČNÍCH TABULEK
+        # VÝPOČET VŠECH TABULEK DLE VZORU List1
         # ------------------------------------------
-        # 1. Měsíční souhrn (kompletní data – beze změny, dynamický název měsíce)
-        t1_celkem = vytvor_jednoduchou_kontingenci(df, "Služba")
+        # 1. Měsíční souhrn (všechna data – 5 sloupců)
+        t1_celkem = vytvor_jednoduchou(df, "Služba", SLOUPCE_T1)
 
-        # 2. BTT (bez Konsolidátorů a bez Obchoďáků)
+        # 2. BTT PRAHA (bez Konsolidátorů a bez Obchoďáků – 7 sloupců)
         df_btt = df[(~df["_je_konsolidator"]) & (~df["_je_obchodak"])]
-        t2_btt = vytvor_jednoduchou_kontingenci(df_btt, "Služba")
+        t2_btt = vytvor_jednoduchou(df_btt, "Služba", SLOUPCE_7)
 
-        # 3. REFERENTI (bez Obchoďáků)
-        df_referenti = df[~df["_je_obchodak"]]
-        t3_referenti, l3_referenti = vytvor_hierarchickou_kontingenci(df_referenti, "_referent_zobraz", "Služba")
+        # 3. REFERENTI (bez Obchoďáků a bez Konsolidátorů – 7 sloupců, rozbalení po službách)
+        t3_referenti, l3_referenti = vytvor_hierarchickou(df_btt, "_referent_zobraz", "Služba", SLOUPCE_7)
 
-        # 4. KONSOLIDÁTOŘI (všech 9 nových + původní; zobrazí se jen ti s daty v souboru)
+        # 4. KONSOLIDÁTOŘI (všech 9 nových + původní; jen firmy přítomné v souboru – 5 sloupců)
         df_kons = df[df["_je_konsolidator"]]
-        t4_kons, l4_kons = vytvor_hierarchickou_kontingenci(df_kons, "Název org.", "Služba")
+        t4_kons = vytvor_jednoduchou(df_kons, "Název org.", SLOUPCE_KONS)
 
-        # (Tabulka OBCHOĎÁCI je kompletně vyřazena z přehledu)
+        # 5. OBCHOĎÁCI (4 sloupce)
+        df_obch = df[df["_je_obchodak"]]
+        t5_obch = vytvor_jednoduchou(df_obch, "_referent_zobraz", SLOUPCE_OBCH)
 
-        # 5. HELPDESK
-        df_helpdesk = df[df["Služba"].astype(str).str.strip().str.upper() == "HELPDESK"]
-        t5_helpdesk = vytvor_jednoduchou_kontingenci(df_helpdesk, "Název org.")
+        # 6. HELPDESK (4 sloupce, rozbalení HELPDESK -> firmy)
+        df_helpdesk = df[df["Služba"].astype(str).str.strip().str.upper() == "HELPDESK"].copy()
+        df_helpdesk["Služba"] = "HELPDESK"
+        t6_helpdesk, l6_helpdesk = vytvor_hierarchickou(df_helpdesk, "Služba", "Název org.", SLOUPCE_HD)
 
-        # 6. KLIENTI BTT (bez firem přiřazených Obchoďákům a bez Konsolidátorů)
+        # 7. KLIENTI BTT (bez Konsolidátorů a bez firem přiřazených Obchoďákům – 7 sloupců, rozbalení po službách)
         df_klienti_btt = df[(~df["_je_konsolidator"]) & (~df["_je_firma_obchodaka"])]
-        t6_klienti, l6_klienti = vytvor_hierarchickou_kontingenci(df_klienti_btt, "Název org.", "Služba")
+        t7_klienti, l7_klienti = vytvor_hierarchickou(df_klienti_btt, "Název org.", "Služba", SLOUPCE_7)
 
         # ------------------------------------------
-        # ZOBRAZENÍ TABULEK V APLIKACI
+        # ZOBRAZENÍ V APLIKACI (STEJNÉ POŘADÍ I SLOUPCE)
         # ------------------------------------------
-        st.subheader(f"1. {obdobi_nazev}")
-        st.dataframe(t1_celkem, use_container_width=True)
+        st.subheader(f"1. {obdobi_nazev} — CELKEM")
+        zobraz_tabulku_streamlit(t1_celkem)
 
-        st.subheader("2. BTT")
-        st.caption("Očištěno o zakázky Konsolidátorů a Obchoďáků.")
-        st.dataframe(t2_btt, use_container_width=True)
+        st.subheader("2. BTT PRAHA")
+        zobraz_tabulku_streamlit(t2_btt)
 
         st.subheader("3. REFERENTI")
-        st.caption("Bez Obchoďáků (v Excelu rozbalitelné po službách).")
-        st.dataframe(t3_referenti, use_container_width=True)
+        zobraz_tabulku_streamlit(t3_referenti, l3_referenti)
 
         st.subheader("4. KONSOLIDÁTOŘI")
-        if t4_kons.empty:
-            st.info("V nahraném souboru nebyla nalezena žádná zakázka ze seznamu konsolidátorů.")
-        else:
-            st.dataframe(t4_kons, use_container_width=True)
+        zobraz_tabulku_streamlit(t4_kons)
 
-        st.subheader("5. HELPDESK")
-        if t5_helpdesk.empty:
-            st.info("V nahraném souboru nejsou žádné položky služby HELPDESK.")
-        else:
-            st.dataframe(t5_helpdesk, use_container_width=True)
+        cislo_sekce = 5
+        if zobrazit_obchodaky:
+            st.subheader(f"{cislo_sekce}. OBCHOĎÁCI")
+            zobraz_tabulku_streamlit(t5_obch)
+            cislo_sekce += 1
 
-        st.subheader("6. KLIENTI BTT")
-        st.caption("Bez firem přiřazených Obchoďákům a bez Konsolidátorů (v Excelu rozbalitelné po službách).")
-        st.dataframe(t6_klienti, use_container_width=True)
+        st.subheader(f"{cislo_sekce}. HELPDESK")
+        zobraz_tabulku_streamlit(t6_helpdesk, l6_helpdesk)
+        cislo_sekce += 1
+
+        st.subheader(f"{cislo_sekce}. KLIENTI BTT")
+        zobraz_tabulku_streamlit(t7_klienti, l7_klienti)
 
         # ------------------------------------------
-        # EXPORT DO EXCELU S ROZBALOVACÍMI OSNOVAMI
+        # GENEROVÁNÍ EXCELU (JEDEN LIST 'List1' S ROZBALENÍM)
         # ------------------------------------------
-        tabulky_pro_excel = [
-            (obdobi_nazev, t1_celkem, None),
-            ("BTT", t2_btt, None),
-            ("REFERENTI", t3_referenti, l3_referenti),
-            ("KONSOLIDÁTOŘI", t4_kons, l4_kons),
-            ("HELPDESK", t5_helpdesk, None),
-            ("KLIENTI BTT", t6_klienti, l6_klienti),
+        sekce_excel = [
+            (obdobi_nazev, "CELKEM", t1_celkem, None),
+            ("BTT PRAHA", None, t2_btt, None),
+            ("REFERENTI", None, t3_referenti, l3_referenti),
+            ("KONSOLIDÁTOŘI", None, t4_kons, None),
         ]
-        excel_bytes = generuj_excel_vykaz(tabulky_pro_excel)
-        nazev_souboru = f"BTT_Mesicni_Vykaz_{normalizuj_text(obdobi_nazev).replace(' ', '_').upper()}.xlsx"
+        if zobrazit_obchodaky:
+            sekce_excel.append(("OBCHOĎÁCI", None, t5_obch, None))
+        sekce_excel.extend([
+            ("HELPDESK", None, t6_helpdesk, l6_helpdesk),
+            ("KLIENTI BTT", None, t7_klienti, l7_klienti),
+        ])
+
+        excel_bytes = generuj_excel_list1(sekce_excel)
+        obdobi_slug = normalizuj_text(obdobi_nazev).replace(" ", "_")
+        nazev_souboru = f"Vysledky_BTT_{obdobi_slug}.xlsx"
 
         st.divider()
         st.download_button(
-            label=f"📥 Stáhnout kompletní Excel výkaz ({obdobi_nazev})",
+            label=f"📥 Stáhnout Excel ({nazev_souboru})",
             data=excel_bytes,
             file_name=nazev_souboru,
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
