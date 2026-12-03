@@ -82,32 +82,30 @@ KONSOLIDATORI_NAZVY_NAVIC = [
     "White Grant s.r.o.",
 ]
 
-# Pevný seznam OBCHOĎÁKŮ (systémové kódy + klíčová příjmení bez diakritiky)
-OBCHODACI_KODY = {"Z76612", "Z56261", "Z69805", "Z12231"}
+# Pevný seznam OBCHOĎÁKŮ (opravené reálné kódy ze systému + klíčová příjmení bez diakritiky)
+OBCHODACI_KODY = {"Z12230", "Z12231", "Z56261", "Z12239"}
 OBCHODACI_JMENA_KLICOVA = [
-    "jandosov",   # Jandošová Petra
-    "matejkov",   # Matějková Ivona
-    "nekol",      # Nekola Tomáš
-    "trebick",    # Třebický Tomáš
+    "jandosov",   # Jandošová Petra (Z12230)
+    "matejkov",   # Matějková Ivona (Z12231)
+    "nekol",      # Nekola Tomáš (Z56261)
+    "trebick",    # Třebický Tomáš (Z12239)
 ]
 
-# Překlad systémových kódů referentů na celá jména (pro případy, kdy ve zdroji jsou jen kódy)
+# Opravený překlad systémových kódů referentů na celá jména
 KODY_REFERENTI_JMENA = {
     "HM": "Martínková Hana",
     "IO": "Okrouhlíková Iva",
     "Z02424": "Tlamichová Rita",
     "Z02425": "Haller Dan",
-    "Z12235": "Pešatová Helena",
-    "Z12228": "Gazdová Pavlína",
-    "Z56340": "Vidermanova Sabina",
-    "Z56261": "Třebický Tomáš",
-    "Z69805": "Nekola Tomáš",
-    "Z76612": "Jandošová Petra",
+    "Z12230": "Jandošová Petra",
     "Z12231": "Matějková Ivona",
-    "Z76611": "Adamcová Marta",
-    "Z72348": "Flenerová Helena",
-    "Z12230": "Zuzánková Nikola",
-    "Z12239": "Chumpitaz Pavlína",
+    "Z12239": "Třebický Tomáš",
+    "Z48044": "Černá Monika",
+    "Z56261": "Nekola Tomáš",
+    "Z69805": "Flenerová Helena",
+    "Z72348": "Chumpitaz Pavlína",
+    "Z76611": "Zuzánková Nikola",
+    "Z76612": "Trimidal Joshua",
     "ZC0003": "Hrubá Ludmila",
 }
 
@@ -276,27 +274,10 @@ def priprav_data(df_raw, filename=""):
     )
 
     mask_obch_radek = df["_referent_zobraz"].apply(je_obchodak_hodnota) | df[sloupec_ref].apply(je_obchodak_hodnota)
-
     if sloupec_obchodak:
-        mask_obch_bd = df[sloupec_obchodak].apply(je_obchodak_hodnota)
-        mask_obch_radek = mask_obch_radek | mask_obch_bd
-        firmy_obch_kody = set(df.loc[mask_obch_bd & (df["_kod_org"] != ""), "_kod_org"])
-        firmy_obch_nazvy = set(df.loc[mask_obch_bd & (df["_nazev_org_shoda"] != ""), "_nazev_org_shoda"])
-    else:
-        # Pokud není dedikovaný sloupec BD, určíme firmy přiřazené obchoďákům dle jejich zakázek
-        org_stats = df.groupby("_nazev_org_shoda").agg(
-            celkem_radku=("_nazev_org_shoda", "count"),
-            obch_radku=("_referent_zobraz", lambda s: s.apply(je_obchodak_hodnota).sum())
-        )
-        firmy_obch_nazvy = set(org_stats[org_stats["obch_radku"] / org_stats["celkem_radku"] >= 0.5].index)
-        firmy_obch_kody = set(df.loc[df["_nazev_org_shoda"].isin(firmy_obch_nazvy) & (df["_kod_org"] != ""), "_kod_org"])
+        mask_obch_radek = mask_obch_radek | df[sloupec_obchodak].apply(je_obchodak_hodnota)
 
     df["_je_obchodak"] = mask_obch_radek
-    df["_je_firma_obchodaka"] = (
-        df["_je_obchodak"]
-        | df["_kod_org"].isin(firmy_obch_kody)
-        | df["_nazev_org_shoda"].isin(firmy_obch_nazvy)
-    )
 
     return df, obdobi_nazev, mesic, rok
 
@@ -556,8 +537,8 @@ if uploaded_file is not None:
         df_helpdesk["Služba"] = "HELPDESK"
         t6_helpdesk, l6_helpdesk = vytvor_hierarchickou(df_helpdesk, "Služba", "Název org.", SLOUPCE_HD)
 
-        # 7. KLIENTI BTT (bez Konsolidátorů a bez firem přiřazených Obchoďákům – 7 sloupců, rozbalení po službách)
-        df_klienti_btt = df[(~df["_je_konsolidator"]) & (~df["_je_firma_obchodaka"])]
+        # 7. KLIENTI BTT (stejná množina jako BTT PRAHA a REFERENTI – bez Konsolidátorů a bez řádků Obchoďáků)
+        df_klienti_btt = df_btt
         t7_klienti, l7_klienti = vytvor_hierarchickou(df_klienti_btt, "Název org.", "Služba", SLOUPCE_7)
 
         # ------------------------------------------
